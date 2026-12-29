@@ -5,6 +5,8 @@
 # - NUOVO: Analisi Delta Exposure (DEX) e Vanna Exposure (VEX) con tab dedicato.
 # - AGGIORNATO: Export JSON con nodi 'delta_analysis' e 'vanna_analysis'.
 # - AGGIORNATA: Architettura a 6 tab.
+# [v3 - RESTYLING GRAFICO] Nuova veste (tema, header, KPI, grafici): dati, calcoli,
+#   export JSON e funzionalita' sono invariati.
 # -----------------------------------------------------------------------------
 
 import streamlit as st
@@ -14,6 +16,7 @@ import plotly.graph_objects as go
 import datetime as dt
 import json
 import math
+import html as _html
 
 # --- Importa i nostri moduli custom ---
 from data_module import parse_cboe_csv
@@ -37,7 +40,8 @@ from visualization_module import (
     create_activity_ratio_chart,
     create_drift_arrow_chart,
     create_dex_profile_chart,     # NUOVO
-    create_vex_profile_chart      # NUOVO
+    create_vex_profile_chart,     # NUOVO
+    plotly_config                 # export PNG ad alta risoluzione dalla barra del grafico
 )
 
 # -----------------------------------------------------------------------------
@@ -88,32 +92,164 @@ st.set_page_config(
     # e il download del JSON. Se restasse chiusa, molti utenti non troverebbero la linguetta.
     initial_sidebar_state="expanded"
 )
-st.markdown("""
+# --- Veste grafica -----------------------------------------------------------
+# I colori sono i token del sito kriterionquant.it (gli stessi di .streamlit/config.toml e
+# di visualization_module.KRITERION_THEME). Il CSS usa solo i data-testid di Streamlit.
+KQ_CSS = """
 <style>
-    .main { background-color: #0e1117; }
-    body, .stApp, .stTextInput > div > div > input, .stSelectbox > div > div {
-        font-family: 'Inter', sans-serif; color: #e5e7eb;
-    }
-    div[data-testid="stMetric"] {
-        background-color: #111827; border: 1px solid #1f2937;
-        border-radius: 8px; padding: 10px;
-    }
+:root{
+  --kq-bg:#090C12; --kq-bg2:#0D121C; --kq-card:#121A27; --kq-card2:#0F1622;
+  --kq-line:#222C3C; --kq-line2:#2C3A50; --kq-txt:#EAF0F8; --kq-mut:#8B97AA;
+  --kq-teal:#00E5A0; --kq-teal2:#16C8C8; --kq-up:#22B988; --kq-down:#D93A54;
+  --kq-gold:#FFC24B; --kq-violet:#A97BF5; --kq-blue:#4F9DFF;
+}
+/* --- tela ----------------------------------------------------------------- */
+[data-testid="stAppViewContainer"]{
+  background: radial-gradient(1100px 420px at 78% -8%, rgba(22,200,200,.07), transparent 62%), var(--kq-bg);
+}
+[data-testid="stHeader"]{ background: transparent; }
+[data-testid="stMainBlockContainer"]{ padding-top: 2.6rem; padding-bottom: 4rem; max-width: 1680px; }
+[data-testid="stSidebar"]{ border-right: 1px solid var(--kq-line); }
+
+/* --- barra del brand e titolo --------------------------------------------- */
+.kq-topbar{ display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap;
+  padding-bottom:.9rem; border-bottom:1px solid var(--kq-line); }
+.kq-brand{ display:flex; align-items:center; gap:.7rem; text-decoration:none !important; }
+.kq-mark{ display:inline-flex; align-items:center; justify-content:center; width:2.1rem; height:2.1rem;
+  border-radius:.6rem; background:linear-gradient(135deg,#00E5A0,#16C8C8); color:#04130D;
+  font-weight:800; font-size:.86rem; letter-spacing:.02em; }
+.kq-brand-txt{ display:flex; flex-direction:column; line-height:1.2; }
+.kq-brand-txt b{ color:var(--kq-txt); font-size:.98rem; font-weight:700; letter-spacing:.01em; }
+.kq-brand-txt small{ color:var(--kq-mut); font-size:.78rem; }
+.kq-nav{ display:flex; gap:.5rem; flex-wrap:wrap; }
+.kq-nav a{ color:var(--kq-txt) !important; text-decoration:none !important; font-size:.84rem; font-weight:600;
+  padding:.38rem .8rem; border:1px solid var(--kq-line2); border-radius:999px; background:var(--kq-card2); }
+.kq-nav a:hover{ border-color:var(--kq-teal2); color:var(--kq-teal) !important; }
+.kq-titlebar{ display:flex; align-items:center; justify-content:space-between; gap:.6rem 1rem; flex-wrap:wrap;
+  padding:.55rem 0 .35rem; }
+h1.kq-title{ font-size:1.75rem; font-weight:700; letter-spacing:-.015em; margin:0; padding:0; line-height:1.25; }
+.kq-ticker{ display:inline-block; vertical-align:.16em; margin-right:.7rem; font-size:1.02rem; font-weight:800;
+  line-height:1.2; letter-spacing:.05em; color:#04130D; padding:.2rem .6rem; border-radius:.5rem;
+  background:linear-gradient(135deg,#00E5A0,#16C8C8); }
+.kq-chips{ display:flex; gap:.5rem; flex-wrap:wrap; }
+.kq-chip{ display:inline-flex; align-items:center; gap:.45rem; font-size:.82rem; color:var(--kq-mut);
+  padding:.3rem .75rem; border:1px solid var(--kq-line); border-radius:999px; background:var(--kq-card2); }
+.kq-chip b{ color:var(--kq-txt); font-weight:650; }
+.kq-chip i{ width:.5rem; height:.5rem; border-radius:50%; display:inline-block; }
+.st-key-kq_disclaimer{ border-left:3px solid var(--kq-gold); background:rgba(255,194,75,.055);
+  border-radius:0 10px 10px 0; padding:.5rem .9rem; }
+.st-key-kq_disclaimer p{ font-size:.8rem; line-height:1.45; margin:0; }
+
+/* --- titoli di sezione ----------------------------------------------------- */
+[data-testid="stMainBlockContainer"] h2{ font-size:1.32rem; font-weight:650; letter-spacing:-.01em;
+  padding:.35rem 0 .15rem; }
+[data-testid="stMainBlockContainer"] h3,
+[data-testid="stMainBlockContainer"] h5,
+[data-testid="stSidebar"] h2{ font-size:.76rem; font-weight:700; letter-spacing:.1em; text-transform:uppercase;
+  color:var(--kq-mut); padding:.75rem 0 .3rem; }
+[data-testid="stWidgetLabel"] p{ font-size:.8rem; font-weight:600; color:var(--kq-mut); }
+hr{ border-color:var(--kq-line) !important; margin:1.1rem 0 !important; }
+
+/* --- tessere KPI ------------------------------------------------------------ */
+[data-testid="stMetric"]{
+  background:linear-gradient(180deg,var(--kq-card),var(--kq-card2)); border:1px solid var(--kq-line);
+  border-top:2px solid var(--kq-accent, var(--kq-line2)); border-radius:12px; padding:.8rem 1rem .75rem;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.05), 0 2px 8px rgba(0,0,0,.35); min-height:6.2rem;
+}
+[data-testid="stMetricLabel"]{ color:var(--kq-mut); }
+[data-testid="stMetricLabel"] p{ font-size:.8rem; font-weight:650; letter-spacing:.02em; }
+[class*="st-key-kpi_summary_"] [data-testid="stMetric"]{ min-height:7.15rem; }
+[data-testid="stMetricValue"]{ font-size:1.62rem; font-weight:650; line-height:1.3; letter-spacing:-.01em; }
+[data-testid="stMetricDelta"]{ font-size:.78rem; font-weight:650; }
+/* colore della tessera = colore dello stesso livello nei grafici */
+.st-key-kpi_summary_long [data-testid="stColumn"]:nth-of-type(1) [data-testid="stMetric"],
+.st-key-kpi_summary_short [data-testid="stColumn"]:nth-of-type(1) [data-testid="stMetric"],
+.st-key-kpi_gex_long [data-testid="stColumn"]:nth-of-type(3) [data-testid="stMetric"],
+.st-key-kpi_gex_short [data-testid="stColumn"]:nth-of-type(3) [data-testid="stMetric"],
+.st-key-kpi_vexdex [data-testid="stColumn"]:nth-of-type(4) [data-testid="stMetric"]{ --kq-accent:var(--kq-blue); }
+.st-key-kpi_summary_long [data-testid="stColumn"]:nth-of-type(2) [data-testid="stMetric"],
+.st-key-kpi_gex_long [data-testid="stColumn"]:nth-of-type(1) [data-testid="stMetric"],
+.st-key-kpi_summary_long [data-testid="stColumn"]:nth-of-type(5) [data-testid="stMetric"],
+.st-key-kpi_summary_short [data-testid="stColumn"]:nth-of-type(5) [data-testid="stMetric"],
+.st-key-kpi_walls [data-testid="stColumn"]:nth-of-type(2) [data-testid="stMetric"]{ --kq-accent:var(--kq-up); }
+.st-key-kpi_summary_short [data-testid="stColumn"]:nth-of-type(2) [data-testid="stMetric"],
+.st-key-kpi_gex_short [data-testid="stColumn"]:nth-of-type(1) [data-testid="stMetric"],
+.st-key-kpi_summary_long [data-testid="stColumn"]:nth-of-type(4) [data-testid="stMetric"],
+.st-key-kpi_summary_short [data-testid="stColumn"]:nth-of-type(4) [data-testid="stMetric"],
+.st-key-kpi_walls [data-testid="stColumn"]:nth-of-type(1) [data-testid="stMetric"]{ --kq-accent:var(--kq-down); }
+.st-key-kpi_summary_long [data-testid="stColumn"]:nth-of-type(3) [data-testid="stMetric"],
+.st-key-kpi_summary_short [data-testid="stColumn"]:nth-of-type(3) [data-testid="stMetric"],
+.st-key-kpi_vexdex [data-testid="stColumn"]:nth-of-type(2) [data-testid="stMetric"]{ --kq-accent:var(--kq-violet); }
+.st-key-kpi_summary_long [data-testid="stColumn"]:nth-of-type(6) [data-testid="stMetric"],
+.st-key-kpi_summary_short [data-testid="stColumn"]:nth-of-type(6) [data-testid="stMetric"],
+.st-key-kpi_gex_long [data-testid="stColumn"]:nth-of-type(2) [data-testid="stMetric"],
+.st-key-kpi_gex_short [data-testid="stColumn"]:nth-of-type(2) [data-testid="stMetric"],
+.st-key-kpi_vexdex [data-testid="stColumn"]:nth-of-type(3) [data-testid="stMetric"],
+.st-key-kpi_stats [data-testid="stColumn"]:nth-of-type(1) [data-testid="stMetric"]{ --kq-accent:var(--kq-gold); }
+
+/* --- tab, pannelli, grafici -------------------------------------------------- */
+[data-testid="stTabs"] [role="tablist"]{ gap:.3rem; }
+[data-testid="stTab"]{ padding:.5rem .95rem; border-radius:10px 10px 0 0; color:var(--kq-mut); }
+[data-testid="stTab"] p{ font-size:.92rem; font-weight:600; }
+[data-testid="stTab"]:hover{ color:var(--kq-txt); }
+[data-testid="stTab"][aria-selected="true"]{ color:var(--kq-txt); background:var(--kq-card); }
+[data-testid="stExpander"] details{ background:var(--kq-card2); border:1px solid var(--kq-line); border-radius:12px; }
+[data-testid="stExpander"] summary{ color:var(--kq-mut); font-weight:600; }
+[data-testid="stExpander"] summary:hover{ color:var(--kq-txt); }
+[data-testid="stPlotlyChart"]{ border:1px solid var(--kq-line); border-radius:14px; overflow:hidden;
+  background:var(--kq-card2); box-shadow:0 2px 8px rgba(0,0,0,.35); }
+[data-testid="stFileUploaderDropzone"]{ background:var(--kq-card2); border:1px dashed var(--kq-line2); border-radius:12px; }
+[data-testid="stAlert"]{ border:1px solid var(--kq-line); border-radius:12px; }
+[data-testid="stSidebar"] [data-testid="stDownloadButton"] button{ width:100%; border-color:var(--kq-teal2); }
+[data-testid="stSidebar"] [data-testid="stDownloadButton"] button:hover{ color:var(--kq-teal); border-color:var(--kq-teal); }
+.st-key-kq_sidebar_brand{ border:1px solid var(--kq-line); border-radius:12px; background:var(--kq-card2); padding:.75rem .9rem; }
+.st-key-kq_sidebar_brand p{ font-size:.86rem; line-height:1.5; }
+.st-key-kq_wait{ padding-top:1.75rem; }
 </style>
-""", unsafe_allow_html=True)
+"""
+st.markdown(KQ_CSS, unsafe_allow_html=True)
+
+# Barra del brand: stessi link (e stessi parametri UTM) della versione precedente.
+st.markdown(
+    '<div class="kq-topbar">'
+    '<a class="kq-brand" href="https://kriterionquant.it/?utm_source=app&utm_medium=streamlit&utm_campaign=chain_analyzer" target="_blank" rel="noopener">'
+    '<span class="kq-mark">KQ</span>'
+    '<span class="kq-brand-txt"><b>Kriterion Quant</b>'
+    '<small>ricerca quantitativa, formazione e segnali operativi</small></span></a>'
+    '<nav class="kq-nav">'
+    '<a href="https://kriterionquant.it/blog/spx-options-chain-analyzer.html?utm_source=app&utm_medium=streamlit" target="_blank" rel="noopener">Guida completa al tool</a>'
+    '<a href="https://www.youtube.com/watch?v=ycQm_y4JZTw" target="_blank" rel="noopener">Video demo</a>'
+    '</nav></div>',
+    unsafe_allow_html=True
+)
+
+
+def _title_html(underlying=None, spot=None, data_ts=None):
+    """Titolo della pagina: ticker in evidenza + spot e data/ora riportati dal file caricato."""
+    badge = f'<span class="kq-ticker">{_html.escape(str(underlying))}</span>' if underlying else ''
+    chips = ''
+    if spot is not None:
+        chips += f'<span class="kq-chip"><i style="background:#4F9DFF"></i>Spot <b>{spot:,.2f}</b></span>'
+    if data_ts:
+        chips += f'<span class="kq-chip">Dati del file: <b>{_html.escape(str(data_ts))}</b></span>'
+    return (f'<div class="kq-titlebar"><h1 class="kq-title">{badge}Options Chain Analyzer</h1>'
+            f'<div class="kq-chips">{chips}</div></div>')
+
 
 # Il titolo viene aggiornato col ticker del sottostante una volta caricato il file.
 _title_slot = st.empty()
-_title_slot.title("📊 Options Chain Analyzer")
-st.markdown("Powered by **[Kriterion Quant](https://kriterionquant.it/?utm_source=app&utm_medium=streamlit&utm_campaign=chain_analyzer)** — ricerca quantitativa, formazione e segnali operativi · [📄 Guida completa al tool](https://kriterionquant.it/blog/spx-options-chain-analyzer.html?utm_source=app&utm_medium=streamlit) · [🎥 Video demo](https://www.youtube.com/watch?v=ycQm_y4JZTw)")
-st.caption(
-    "⚠️ **Solo a scopo informativo/educativo — NON è consulenza finanziaria.** "
-    "Spot, timestamp e scadenze sono estratti dal CSV caricato e possono essere non aggiornati "
-    "o errati: verificali sempre in autonomia. Nessuna garanzia sui risultati. "
-    "Le letture su posizionamento (GEX/DEX/VEX, Gamma/Vanna Flip, Walls) si basano su "
-    "ipotesi di modello e non rappresentano posizioni realmente osservate."
-)
+_title_slot.markdown(_title_html(), unsafe_allow_html=True)
+with st.container(key="kq_disclaimer"):
+    st.caption(
+        "⚠️ **Solo a scopo informativo/educativo — NON è consulenza finanziaria.** "
+        "Spot, timestamp e scadenze sono estratti dal CSV caricato e possono essere non aggiornati "
+        "o errati: verificali sempre in autonomia. Nessuna garanzia sui risultati. "
+        "Le letture su posizionamento (GEX/DEX/VEX, Gamma/Vanna Flip, Walls) si basano su "
+        "ipotesi di modello e non rappresentano posizioni realmente osservate."
+    )
 
-with st.expander("📖 Glossario dei termini (parti da qui se sei alle prime armi)", expanded=False):
+with st.expander("Glossario dei termini (parti da qui se sei alle prime armi)", expanded=False,
+                 icon=":material/menu_book:"):
     st.markdown(
         """
 **Le basi**
@@ -163,7 +299,7 @@ with st.expander("📖 Glossario dei termini (parti da qui se sei alle prime arm
 # perche' entrano nel calcolo di Vanna/VEX e dei livelli di Flip.
 # -----------------------------------------------------------------------------
 with st.sidebar:
-    st.header("⚙️ Parametri di modello")
+    st.header("Parametri di modello")
     st.caption(
         "Questi due valori incidono **solo** su Vanna/VEX e sui livelli di Flip "
         "(GEX, DEX, OI, Max Pain, Expected Move e i Wall non ne risentono).\n\n"
@@ -184,7 +320,8 @@ with st.sidebar:
         help="Rendimento da dividendi annuo del sottostante. Default 1.3% (SPX). Metti 0 se non paga dividendi."
     ) / 100.0
     st.divider()
-    st.markdown("**📈 Kriterion Quant** — questo tool è gratuito e open source. Sul sito trovi la guida completa al tool, la ricerca quantitativa e il servizio di segnali operativi: **[kriterionquant.it](https://kriterionquant.it/?utm_source=app&utm_medium=streamlit&utm_campaign=chain_analyzer_sidebar)**")
+    with st.container(key="kq_sidebar_brand"):
+        st.markdown("**Kriterion Quant** — questo tool è gratuito e open source. Sul sito trovi la guida completa al tool, la ricerca quantitativa e il servizio di segnali operativi: **[kriterionquant.it](https://kriterionquant.it/?utm_source=app&utm_medium=streamlit&utm_campaign=chain_analyzer_sidebar)**")
 
 
 @st.cache_data
@@ -202,16 +339,24 @@ def load_data(uploaded_file, risk_free_rate, dividend_yield):
         return None, None, None, None
 
 
-uploaded_file = st.file_uploader("Carica il file CSV della CBOE Options Chain", type=["csv"])
+# Barra dei controlli: file a sinistra, selettore della scadenza a destra (compare dopo il caricamento).
+_ctl_file, _ctl_expiry = st.columns([3, 2], gap="medium")
+with _ctl_file:
+    uploaded_file = st.file_uploader("Carica il file CSV della CBOE Options Chain", type=["csv"])
 df_processed, spot_price, data_timestamp, underlying = (None, None, None, None)
 if uploaded_file is not None:
     df_processed, spot_price, data_timestamp, underlying = load_data(
         uploaded_file, risk_free_rate, dividend_yield
     )
     if underlying:
-        _title_slot.title(f"📊 {underlying} Options Chain Analyzer")
+        _title_slot.markdown(
+            _title_html(underlying, spot_price if spot_price and np.isfinite(spot_price) else None,
+                        data_timestamp),
+            unsafe_allow_html=True
+        )
 else:
-    st.info("In attesa del caricamento del file CSV...")
+    with _ctl_expiry.container(key="kq_wait"):
+        st.info("In attesa del caricamento del file CSV...")
 
 # -----------------------------------------------------------------------------
 # 3. CORPO PRINCIPALE DELL'APP
@@ -238,10 +383,11 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
         st.stop()
     default_expiry_label = _expiry_label(df_expiry_oi.idxmax())
 
-    selected_expiry_label = st.selectbox(
-        'Seleziona la Scadenza:', options=expiry_options_map.keys(),
-        index=list(expiry_options_map.keys()).index(default_expiry_label)
-    )
+    with _ctl_expiry:
+        selected_expiry_label = st.selectbox(
+            'Seleziona la Scadenza:', options=expiry_options_map.keys(),
+            index=list(expiry_options_map.keys()).index(default_expiry_label)
+        )
     selected_expiry_date = expiry_options_map[selected_expiry_label]
 
     # --- 3.2. Filtra Dati per Scadenza ---
@@ -337,20 +483,27 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
 
     # --- 3.4. Architettura Tab (6 tab) ---
     tab_summary, tab_gex, tab_vex_dex, tab_oi_vol, tab_stats, tab_vol_surf = st.tabs([
-        '📋 Summary',
-        '📊 Gamma (GEX)',
-        '🧩 Vanna & Delta (VEX/DEX)',
-        '🎯 Support/Res (OI & Vol)',
-        '📉 Stats',
-        '📈 Vol Surface'
+        ':material/dashboard: Summary',
+        ':material/bar_chart: Gamma (GEX)',
+        ':material/swap_vert: Vanna & Delta (VEX/DEX)',
+        ':material/shield: Support/Res (OI & Vol)',
+        ':material/query_stats: Stats',
+        ':material/landscape: Vol Surface'
     ])
+
+    # Opzioni comuni dei grafici: tema del modulo (non quello di Streamlit) ed export PNG 3x.
+    _png_stub = f"kriterion_{str(underlying).lower()}_{selected_expiry_label.split()[0]}"
+
+    def _show_chart(fig, key, name):
+        st.plotly_chart(fig, width="stretch", key=key, theme=None,
+                        config=plotly_config(f"{_png_stub}_{name}"))
 
     # -----------------------------------------------------------------
     # SIDEBAR: Download Button
     # -----------------------------------------------------------------
     with st.sidebar:
         st.divider()
-        st.header("📥 Export Dati")
+        st.header("Export Dati")
         st.download_button(
             label="Scarica JSON Analisi (LLM Ready)",
             data=json_string,
@@ -359,6 +512,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
                 f"{selected_expiry_label.split()[0]}.json"
             ),
             mime="application/json",
+            icon=":material/download:",
             help="Scarica un file JSON strutturato con tutti i calcoli (GEX, DEX, VEX, OI, Drift, Max Pain) per la scadenza selezionata."
         )
 
@@ -368,7 +522,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
     with tab_summary:
         st.header(f"Executive Summary per {selected_expiry_label}")
 
-        with st.expander("ℹ️ Come leggere questa sezione", expanded=False):
+        with st.expander("Come leggere questa sezione", expanded=False, icon=":material/info:"):
             st.markdown(
                 """
 **In parole semplici.** Un'opzione è un contratto che dà il diritto di comprare (*call*) o vendere (*put*) il sottostante a un prezzo prefissato (lo *strike*) entro una data (la *scadenza*). Chi vende molte opzioni — di solito i *market maker*, qui chiamati "dealer" — per non rischiare deve continuamente comprare e vendere il sottostante man mano che il prezzo si muove. Questo aggiustamento lascia tracce sul mercato: le metriche qui provano a stimarle. Questa è la schermata di riepilogo.
@@ -387,16 +541,19 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
             )
 
         st.subheader("Key Metrics Grid (per la scadenza selezionata)")
-        col1, col2, col3, col4, col5, col6 = st.columns(6)
+        _net_gex_b = gex_metrics['total_net_gex'] / 1_000_000_000
+        # La chiave del contenitore serve solo al CSS (colore della tessera Net GEX secondo il segno).
+        _kpi_summary = st.container(key=f"kpi_summary_{'short' if _net_gex_b < 0 else 'long'}")
+        col1, col2, col3, col4, col5, col6 = _kpi_summary.columns(6)
 
         col1.metric(label="Spot Price", value=f"{spot_price:.2f}")
-        _net_gex_b = gex_metrics['total_net_gex'] / 1_000_000_000
         col2.metric(
             label="Net GEX (Scadenza)",
             value=f"${_net_gex_b:.2f} B",
             # Delta numerico con segno: cosi' colore e freccia seguono il segno (SHORT vs LONG gamma)
             delta=f"{_net_gex_b:+.2f} B ({'SHORT γ' if _net_gex_b < 0 else 'LONG γ'})",
-            delta_color="inverse",
+            # Stessa convenzione di colore del grafico GEX: verde = gamma positivo, rosso = negativo.
+            delta_color="normal",
             help="Negativo = dealers SHORT gamma (regime destabilizzante); positivo = LONG gamma (stabilizzante)."
         )
         col3.metric(
@@ -405,43 +562,46 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
             help="Esposizione aggregata dell'open interest a una variazione +1% della Volatilità Implicita (non è esposizione dei dealer)."
         )
         col4.metric(
-            label="🛡️ Put Wall",
+            label="Put Wall",
             value=f"{oi_metrics['put_wall_strike']:.0f}" if oi_metrics['put_wall_strike'] else "N/A",
             help="Strike con max OI put entro ±10% dallo spot: possibile (non garantito) supporto."
         )
         col5.metric(
-            label="🛑 Call Wall",
+            label="Call Wall",
             value=f"{oi_metrics['call_wall_strike']:.0f}" if oi_metrics['call_wall_strike'] else "N/A",
             help="Strike con max OI call entro ±10% dallo spot: possibile (non garantita) resistenza."
         )
         col6.metric(
-            label="📍 Max Pain",
+            label="Max Pain",
             value=f"{max_pain_strike:.0f}" if max_pain_strike else "N/A"
         )
 
         st.divider()
         st.subheader("Charts Dashboard (GEX, OI, Volume)")
 
+        # I titoli ("Profilo GEX", "Distribuzione OI", "Distribuzione Volumi") sono dentro i grafici.
         col1, col2, col3 = st.columns(3)
         with col1:
-            st.markdown("#### Profilo GEX")
             fig_gex = create_gex_profile_chart(
                 gex_metrics['df_gex_profile'], spot_price,
-                gex_metrics['gamma_switch_point'], selected_expiry_label
+                gex_metrics['gamma_switch_point'], selected_expiry_label,
+                height=640, compact=True
             )
-            st.plotly_chart(fig_gex, width="stretch", key="summary_gex_chart")
+            _show_chart(fig_gex, "summary_gex_chart", "gex")
         with col2:
-            st.markdown("#### Distribuzione OI")
             fig_oi = create_oi_profile_chart(
-                oi_metrics['df_oi_profile'], spot_price, selected_expiry_label
+                oi_metrics['df_oi_profile'], spot_price, selected_expiry_label,
+                put_wall_strike=oi_metrics['put_wall_strike'],
+                call_wall_strike=oi_metrics['call_wall_strike'],
+                height=640, compact=True
             )
-            st.plotly_chart(fig_oi, width="stretch", key="summary_oi_chart")
+            _show_chart(fig_oi, "summary_oi_chart", "oi")
         with col3:
-            st.markdown("#### Distribuzione Volumi")
             fig_vol = create_volume_profile_chart(
-                vol_metrics['df_vol_profile'], spot_price, selected_expiry_label
+                vol_metrics['df_vol_profile'], spot_price, selected_expiry_label,
+                height=640, compact=True
             )
-            st.plotly_chart(fig_vol, width="stretch", key="summary_vol_chart")
+            _show_chart(fig_vol, "summary_vol_chart", "volumi")
 
     # =================================================================
     # TAB 1: GAMMA ANALYSIS
@@ -449,7 +609,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
     with tab_gex:
         st.header(f"Analisi Gamma (GEX) per {selected_expiry_label}")
 
-        with st.expander("ℹ️ Come leggere questa sezione", expanded=False):
+        with st.expander("Come leggere questa sezione", expanded=False, icon=":material/info:"):
             st.markdown(
                 """
 **In parole semplici.** Il *gamma* misura quanto rapidamente cambia la copertura che i dealer devono avere quando il prezzo si muove. Immagina che i dealer abbiano venduto molte opzioni: per restare neutrali ricomprano o rivendono il sottostante in continuazione. La **GEX** somma questa "spinta di copertura" su tutta la catena e ci dice se, nel complesso, i dealer **frenano** o **amplificano** i movimenti.
@@ -469,7 +629,9 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
                 """
             )
 
-        col1, col2, col3 = st.columns(3)
+        col1, col2, col3 = st.container(
+            key=f"kpi_gex_{'short' if _net_gex_b < 0 else 'long'}"
+        ).columns(3)
         col1.metric(
             label="Net GEX",
             value=f"${gex_metrics['total_net_gex'] / 1_000_000_000:.2f} B",
@@ -490,7 +652,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
             gex_metrics['df_gex_profile'], spot_price,
             gex_metrics['gamma_switch_point'], selected_expiry_label
         )
-        st.plotly_chart(fig_gex_tab, width="stretch", key="gex_tab_chart")
+        _show_chart(fig_gex_tab, "gex_tab_chart", "gex")
 
     # =================================================================
     # TAB 2: VANNA & DELTA (VEX/DEX) — NUOVO
@@ -498,7 +660,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
     with tab_vex_dex:
         st.header(f"Analisi Vanna & Delta (VEX/DEX) per {selected_expiry_label}")
 
-        with st.expander("ℹ️ Come leggere questa sezione", expanded=False):
+        with st.expander("Come leggere questa sezione", expanded=False, icon=":material/info:"):
             st.markdown(
                 """
 **In parole semplici.** Ogni opzione ha un *delta* (quanto guadagna/perde se il sottostante si muove di 1 punto) e una *vanna* (quanto cambia quel delta se la volatilità sale o scende). Qui li sommiamo su tutti i contratti aperti (*open interest*) per fotografare **come è posizionato il mercato**.
@@ -518,7 +680,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
             )
 
         # --- KPI Row ---
-        col1, col2, col3, col4 = st.columns(4)
+        col1, col2, col3, col4 = st.container(key="kpi_vexdex").columns(4)
         col1.metric(
             label="Total Net DEX",
             value=f"${dex_metrics['total_net_dex'] / 1_000_000_000:.3f} B",
@@ -552,7 +714,6 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
         col_dex, col_vex = st.columns(2)
 
         with col_dex:
-            st.markdown("#### Profilo DEX (Delta Exposure per Strike)")
             st.caption(
                 "Verde = DEX positivo (OI net-long delta) | "
                 "Rosso = DEX negativo (OI net-short delta)"
@@ -560,10 +721,9 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
             fig_dex = create_dex_profile_chart(
                 dex_metrics['df_dex_profile'], spot_price, selected_expiry_label
             )
-            st.plotly_chart(fig_dex, width="stretch", key="dex_tab_chart")
+            _show_chart(fig_dex, "dex_tab_chart", "dex")
 
         with col_vex:
-            st.markdown("#### Profilo VEX (Vanna Exposure per Strike)")
             st.caption(
                 "Viola = VEX positivo | Arancione = VEX negativo "
                 "(esposizione vanna aggregata dell'OI, non dei dealer)"
@@ -572,7 +732,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
                 vex_metrics['df_vex_profile'], spot_price,
                 vex_metrics['vanna_switch_point'], selected_expiry_label
             )
-            st.plotly_chart(fig_vex, width="stretch", key="vex_tab_chart")
+            _show_chart(fig_vex, "vex_tab_chart", "vex")
 
         st.divider()
         st.markdown("##### Nota Metodologica")
@@ -595,7 +755,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
     with tab_oi_vol:
         st.header(f"Supporti e Resistenze (OI & Volumi) per {selected_expiry_label}")
 
-        with st.expander("ℹ️ Come leggere questa sezione", expanded=False):
+        with st.expander("Come leggere questa sezione", expanded=False, icon=":material/info:"):
             st.markdown(
                 """
 **In parole semplici.** L'**Open Interest (OI)** è il numero di contratti *aperti* su ogni strike: è il posizionamento *accumulato* nel tempo. Il **Volume** è invece quanto si è scambiato *oggi*. Dove l'OI è enorme, i dealer hanno molta copertura da gestire proprio lì, e questo tende a influenzare il prezzo.
@@ -617,24 +777,28 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
             )
 
         st.subheader("Metriche Open Interest (Posizionamento)")
-        col1, col2 = st.columns(2)
+        col1, col2 = st.container(key="kpi_walls").columns(2)
         col1.metric(
-            label="🛡️ Put Wall",
+            label="Put Wall",
             value=f"{oi_metrics['put_wall_strike']:.0f}" if oi_metrics['put_wall_strike'] else "N/A",
             help=f"OI: {oi_metrics['put_wall_oi']:,.0f}"
         )
         col2.metric(
-            label="🛑 Call Wall",
+            label="Call Wall",
             value=f"{oi_metrics['call_wall_strike']:.0f}" if oi_metrics['call_wall_strike'] else "N/A",
             help=f"OI: {oi_metrics['call_wall_oi']:,.0f}"
         )
-        fig_oi_tab = create_oi_profile_chart(oi_metrics['df_oi_profile'], spot_price, selected_expiry_label)
-        st.plotly_chart(fig_oi_tab, width="stretch", key="oi_tab_chart")
+        fig_oi_tab = create_oi_profile_chart(
+            oi_metrics['df_oi_profile'], spot_price, selected_expiry_label,
+            put_wall_strike=oi_metrics['put_wall_strike'],
+            call_wall_strike=oi_metrics['call_wall_strike']
+        )
+        _show_chart(fig_oi_tab, "oi_tab_chart", "oi")
 
         st.divider()
         st.subheader("Metriche Volumi (Attività di Giornata)")
         fig_vol_tab = create_volume_profile_chart(vol_metrics['df_vol_profile'], spot_price, selected_expiry_label)
-        st.plotly_chart(fig_vol_tab, width="stretch", key="vol_tab_chart")
+        _show_chart(fig_vol_tab, "vol_tab_chart", "volumi")
 
         st.divider()
         st.subheader("Analisi Drift (Sintesi e Dettaglio)")
@@ -646,7 +810,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
         fig_drift_arrow = create_drift_arrow_chart(
             activity_metrics['drift_score'], spot_price, selected_expiry_label
         )
-        st.plotly_chart(fig_drift_arrow, width="stretch", key="drift_arrow_chart")
+        _show_chart(fig_drift_arrow, "drift_arrow_chart", "drift")
 
         st.markdown("##### Dettaglio Rapporto Vol/OI")
         st.info(
@@ -656,7 +820,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
         fig_drift_detail = create_activity_ratio_chart(
             activity_metrics['df_activity_profile'], spot_price, selected_expiry_label
         )
-        st.plotly_chart(fig_drift_detail, width="stretch", key="drift_detail_chart")
+        _show_chart(fig_drift_detail, "drift_detail_chart", "vol_oi")
 
     # =================================================================
     # TAB 4: STATISTICAL MODELS
@@ -664,7 +828,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
     with tab_stats:
         st.header(f"Modelli Statistici per {selected_expiry_label}")
 
-        with st.expander("ℹ️ Come leggere questa sezione", expanded=False):
+        with st.expander("Come leggere questa sezione", expanded=False, icon=":material/info:"):
             st.markdown(
                 """
 **In parole semplici.** Tre indicatori di *sentiment* (come è orientato il mercato) e di *ampiezza attesa* del movimento.
@@ -686,9 +850,9 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
             )
 
         st.subheader("Metriche Chiave di Posizionamento e Sentiment")
-        col1, col2, col3 = st.columns(3)
+        col1, col2, col3 = st.container(key="kpi_stats").columns(3)
         col1.metric(
-            label="📍 Max Pain Strike",
+            label="Max Pain Strike",
             value=f"{max_pain_strike:.0f}" if max_pain_strike else "N/A",
             help="Lo strike che causa la massima perdita per i compratori di opzioni a scadenza."
         )
@@ -720,7 +884,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
         st.divider()
         st.subheader("Grafico Max Pain (Payout Totale a Scadenza)")
         fig_max_pain = create_max_pain_chart(df_payouts, max_pain_strike, selected_expiry_label)
-        st.plotly_chart(fig_max_pain, width="stretch", key="max_pain_chart")
+        _show_chart(fig_max_pain, "max_pain_chart", "max_pain")
 
     # =================================================================
     # TAB 5: VOLATILITY SURFACE
@@ -728,7 +892,7 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
     with tab_vol_surf:
         st.header("Superficie di Volatilità (Tutte le Scadenze)")
 
-        with st.expander("ℹ️ Come leggere questa sezione", expanded=False):
+        with st.expander("Come leggere questa sezione", expanded=False, icon=":material/info:"):
             st.markdown(
                 """
 **In parole semplici.** La **Volatilità Implicita (IV)** è quanto movimento il mercato *si aspetta*, ricavato dal prezzo delle opzioni. Non indica la direzione, solo l'ampiezza attesa: IV alta = opzioni care e attese di grandi oscillazioni; IV bassa = opzioni economiche e attese di calma.
@@ -757,4 +921,4 @@ if df_processed is not None and spot_price is not None and np.isfinite(spot_pric
         )
         with st.spinner("Calcolo e interpolazione superficie 3D in corso..."):
             fig_vol_surf = create_volatility_surface_3d(df_processed, min_delta=min_delta)
-            st.plotly_chart(fig_vol_surf, width="stretch", key="vol_surface_chart")
+            _show_chart(fig_vol_surf, "vol_surface_chart", "vol_surface")

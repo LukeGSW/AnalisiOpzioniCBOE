@@ -43,6 +43,10 @@ Questo strumento implementa diverse analisi chiave dal documento di progettazion
       * Calcolo del **Movimento Atteso (Expected Move)** basato sulla IV At-The-Money (ATM).
   * **Superficie di Volatilità**:
       * Grafico 3D interattivo della superficie di volatilità implicita (IV) (Strike vs DTE vs IV).
+  * **Grafici in stile "terminale opzioni"**:
+      * Livelli chiave (Spot, Gamma/Vanna Flip, Put/Call Wall, Max Pain) marcati con cartellino nome + valore.
+      * Vista iniziale centrata sugli strike dove c'è esposizione: il pulsante **Autoscale** nella barra del grafico mostra l'intero intervallo, **Reset axes** torna alla vista iniziale.
+      * Il pulsante fotocamera scarica il grafico in **PNG ad alta risoluzione** (3×), pronto per articoli, video e social.
 
 -----
 
